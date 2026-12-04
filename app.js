@@ -1038,20 +1038,21 @@ function showOrderType(){
 
 let selectedTable = null;
 
+function selectTable(tableId, tableNumber, button) {
+  selectedTable = {
+    id: String(tableId),
+    table_number: String(tableNumber)
+  };
 
-function selectTable(number, button){
-
-  selectedTable = number;
-
-  document.querySelectorAll(".table-btn")
+  document.querySelectorAll("#dineInTableGrid .table-btn")
     .forEach(btn => btn.classList.remove("selected"));
 
   button.classList.add("selected");
 
-  document.getElementById("selectedTableText").innerHTML =
-    "✓ <b>Table " +
-    String(number).padStart(2,'0') +
-    " selected</b>";
+  const selectedText = document.getElementById("selectedTableText");
+  if (selectedText) {
+    selectedText.textContent = "✓ Table " + selectedTable.table_number + " selected";
+  }
 }
 
 
@@ -1268,89 +1269,83 @@ function addAgain(index) {
 
 /* ===== DINE IN SCREEN WITHOUT BROWSER POPUP ===== */
 
-function selectDineIn() {
+async function selectDineIn() {
 
   document.querySelector(".cart-modal")?.remove();
-
   selectedTable = null;
 
   const modal = document.createElement("div");
-
   modal.className = "cart-modal show";
-
   modal.innerHTML = `
-
     <div class="order-form-box">
-
       <div class="form-title">
-
-        <div class="eyebrow-small">
-          DINE IN
-        </div>
-
+        <div class="eyebrow-small">DINE IN</div>
         <h2>Select Your Table</h2>
-
-        <p>
-          Choose the table where you are sitting
-        </p>
-
+        <p>Choose the table where you are sitting</p>
       </div>
-
-      <div class="table-grid">
-
-        ${Array.from({length:12}, (_,i) => `
-
-          <button
-            class="table-btn"
-            onclick="selectTable(${i+1}, this)">
-
-            Table ${String(i+1).padStart(2,'0')}
-
-          </button>
-
-        `).join("")}
-
+      <div id="dineInTablesLoading" style="text-align:center;padding:22px;color:#777;">
+        ⏳ Loading available tables...
       </div>
-
-      <div
-        id="selectedTableText"
-        style="text-align:center;color:#777;margin:15px 0">
-
+      <div class="table-grid" id="dineInTableGrid"></div>
+      <div id="selectedTableText" style="text-align:center;color:#777;margin:15px 0;">
         Please select your table
-
       </div>
-
-      <input
-        class="form-input"
-        id="dineName"
-        placeholder="Your Name (Optional)">
-
-      <input
-        class="form-input"
-        id="dinePhone"
-        placeholder="Mobile Number (Optional)"
-        type="tel">
-
-      <button
-        class="form-submit"
-        onclick="confirmDineIn()">
-
-        Continue to Order →
-
-      </button>
-
-      <button
-        class="back-btn"
-        onclick="showOrderType()">
-
-        ← Back
-
-      </button>
-
+      <input class="form-input" id="dineName" placeholder="Your Name (Optional)">
+      <input class="form-input" id="dinePhone" placeholder="Mobile Number (Optional)" type="tel">
+      <button class="form-submit" onclick="confirmDineIn()">Continue to Order →</button>
+      <button class="back-btn" onclick="showOrderType()">← Back</button>
     </div>
   `;
-
   document.body.appendChild(modal);
+
+  const loading = document.getElementById("dineInTablesLoading");
+  const grid = document.getElementById("dineInTableGrid");
+
+  try {
+    const restaurantResult = await supabaseClient
+      .from("restaurants")
+      .select("id")
+      .eq("slug", "golden-thali")
+      .single();
+
+    if (restaurantResult.error || !restaurantResult.data) {
+      throw restaurantResult.error || new Error("Restaurant information not found.");
+    }
+
+    const tablesResult = await supabaseClient
+      .from("restaurant_tables")
+      .select("id,table_number,capacity,table_type,status")
+      .eq("restaurant_id", restaurantResult.data.id)
+      .eq("status", "available")
+      .order("table_number", { ascending: true });
+
+    if (tablesResult.error) throw tablesResult.error;
+
+    const tables = tablesResult.data || [];
+    if (loading) loading.remove();
+
+    if (!tables.length) {
+      grid.innerHTML = '<p style="grid-column:1/-1;text-align:center;color:#b00020;padding:18px;">No tables are currently available. Please contact the restaurant.</p>';
+      return;
+    }
+
+    grid.innerHTML = tables.map(table => {
+      const number = String(table.table_number ?? "");
+      const safeNumber = number.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+      const type = String(table.table_type || "Standard").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+      return `
+        <button type="button" class="table-btn"
+          onclick="selectTable('${String(table.id).replace(/'/g, "\\'")}', '${safeNumber.replace(/'/g, "\\'")}', this)">
+          Table ${safeNumber}
+          <small style="display:block;font-size:11px;margin-top:4px;">👥 ${Number(table.capacity || 0)} Guests • ${type}</small>
+        </button>
+      `;
+    }).join("");
+
+  } catch (error) {
+    console.error("LOAD DINE-IN TABLES ERROR:", error);
+    if (loading) loading.textContent = "❌ Could not load tables: " + (error.message || "Unknown error");
+  }
 }
 
 
@@ -1449,7 +1444,8 @@ function confirmDineIn() {
     address: "",
     city: "",
     pincode: "",
-    notes: "Table " + String(selectedTable).padStart(2, "0")
+    table_id: selectedTable.id,
+    notes: "Table " + selectedTable.table_number
   };
 
   document.querySelector(".cart-modal")?.remove();
